@@ -1,0 +1,531 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Vereinsheim – Verbrauchsstatistik</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: #f5f6fa;
+      color: #1e2335;
+    }
+
+    header {
+      background: linear-gradient(135deg, #1a3a5c 0%, #2e6da4 100%);
+      color: #fff;
+      padding: 2rem 2.5rem 1.5rem;
+    }
+    header h1 { font-size: 1.8rem; font-weight: 700; letter-spacing: -0.02em; }
+    header p  { margin-top: .4rem; opacity: .8; font-size: .95rem; }
+
+    main { max-width: 1200px; margin: 0 auto; padding: 2rem 1.5rem 4rem; }
+
+    /* KPI cards */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+      gap: 1rem;
+      margin-bottom: 2.5rem;
+    }
+    .kpi {
+      background: #fff;
+      border-radius: 10px;
+      padding: 1.1rem 1.3rem;
+      box-shadow: 0 1px 4px rgba(0,0,0,.08);
+      border-left: 4px solid var(--c);
+    }
+    .kpi .label { font-size: .75rem; text-transform: uppercase; letter-spacing: .06em; color: #6b7280; }
+    .kpi .value { font-size: 2rem; font-weight: 700; color: var(--c); line-height: 1.1; margin-top: .2rem; }
+    .kpi .sub   { font-size: .8rem; color: #9ca3af; margin-top: .15rem; }
+
+    /* Section layout */
+    section {
+      background: #fff;
+      border-radius: 12px;
+      box-shadow: 0 1px 4px rgba(0,0,0,.08);
+      padding: 1.5rem 1.75rem;
+      margin-bottom: 2rem;
+    }
+    section h2 {
+      font-size: 1.1rem; font-weight: 700;
+      margin-bottom: 1.25rem;
+      padding-bottom: .6rem;
+      border-bottom: 2px solid #e5e7eb;
+      color: #1a3a5c;
+    }
+    .chart-wrap { position: relative; height: 360px; }
+    .chart-wrap.tall { height: 440px; }
+
+    /* Two-column row */
+    .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 2rem; }
+    @media (max-width: 760px) { .row-2 { grid-template-columns: 1fr; } }
+
+    /* Data table */
+    .tbl-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+    thead tr { background: #1a3a5c; color: #fff; }
+    th, td { padding: .55rem .85rem; text-align: right; }
+    th:first-child, td:first-child { text-align: left; }
+    tbody tr:nth-child(odd)  { background: #f9fafb; }
+    tbody tr:hover { background: #e0eaf6; }
+    td.fy { font-size: .78rem; color: #6b7280; font-style: italic; }
+
+    /* Trend badges */
+    .trend-list { display: flex; flex-wrap: wrap; gap: 1rem; margin-top: .5rem; }
+    .trend-item {
+      background: #f0f4ff;
+      border-radius: 8px;
+      padding: .65rem 1rem;
+      font-size: .9rem;
+      flex: 1 1 200px;
+    }
+    .trend-item .ti-label { font-weight: 600; margin-bottom: .2rem; }
+    .trend-item .ti-val   { color: #374151; }
+    .up   { color: #059669; }
+    .down { color: #dc2626; }
+    .flat { color: #6b7280; }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>🍺 Vereinsheim – Getränkeverbrauch</h1>
+  <p>Auswertung August 2023 – Juni 2026 · Veranstaltungsgetränke</p>
+</header>
+
+<main>
+  <!-- KPI Strip -->
+  <div class="kpi-grid" id="kpiGrid"></div>
+
+  <!-- Chart 1: All events -->
+  <section>
+    <h2>Verbrauch je Veranstaltung (chronologisch)</h2>
+    <div class="chart-wrap tall"><canvas id="chartEvents"></canvas></div>
+  </section>
+
+  <!-- Chart 2 + 3 -->
+  <div class="row-2">
+    <section>
+      <h2>Monatliche Statistik</h2>
+      <div class="chart-wrap"><canvas id="chartMonthly"></canvas></div>
+    </section>
+    <section>
+      <h2>Geschäftsjahr-Statistik (1.7.–30.6.)</h2>
+      <div class="chart-wrap"><canvas id="chartFY"></canvas></div>
+    </section>
+  </div>
+
+  <!-- Chart 4: Trends -->
+  <section>
+    <h2>Trendanalyse – Gesamtverbrauch je Veranstaltung</h2>
+    <div class="chart-wrap"><canvas id="chartTrend"></canvas></div>
+    <div class="trend-list" id="trendBadges"></div>
+  </section>
+
+  <!-- Chart 5: Category shares -->
+  <section>
+    <h2>Getränkeanteile im Zeitverlauf (%)</h2>
+    <div class="chart-wrap"><canvas id="chartShare"></canvas></div>
+  </section>
+
+  <!-- Data table -->
+  <section>
+    <h2>Rohdaten</h2>
+    <div class="tbl-wrap" id="tableWrap"></div>
+  </section>
+</main>
+
+<script>
+/* ========================================================
+   DATA
+   ======================================================== */
+const RAW = [
+  { d:'07.08.23', bier:  0, soft: 29, wasser: 10 },
+  { d:'23.10.23', bier:  0, soft: 22, wasser: 10 },
+  { d:'20.11.23', bier: 25, soft:  0, wasser:  0 },
+  { d:'18.12.23', bier:  5, soft: 10, wasser: 22 },
+  { d:'07.01.24', bier: 25, soft: 14, wasser:  0 },
+  { d:'04.02.24', bier: 26, soft: 31, wasser: 10 },
+  { d:'11.03.24', bier: 30, soft: 25, wasser:  0 },
+  { d:'07.04.24', bier: 30, soft: 17, wasser:  8 },
+  { d:'04.05.24', bier: 27, soft: 25, wasser:  6 },
+  { d:'07.06.24', bier: 14, soft: 31, wasser:  7 },
+  { d:'07.07.24', bier: 27, soft:  7, wasser:  8 },
+  { d:'11.08.24', bier: 20, soft: 23, wasser: 10 },
+  { d:'08.09.24', bier: 26, soft: 11, wasser: 15 },
+  { d:'13.10.24', bier: 28, soft: 33, wasser:  3 },
+  { d:'10.11.24', bier: 30, soft: 11, wasser:  7 },
+  { d:'15.12.24', bier: 31, soft: 26, wasser:  5 },
+  { d:'19.01.25', bier: 21, soft: 21, wasser:  7 },
+  { d:'02.03.25', bier: 36, soft: 34, wasser:  8 },
+  { d:'06.04.25', bier:  9, soft: 36, wasser: 10 },
+  { d:'04.05.25', bier: 31, soft:  6, wasser:  2 },
+  { d:'01.06.25', bier: 30, soft: 24, wasser: 12 },
+  { d:'29.06.25', bier: 21, soft: 18, wasser: 10 },
+  { d:'09.08.25', bier: 31, soft: 17, wasser: 12 },
+  { d:'21.09.25', bier: 25, soft: 26, wasser: 10 },
+  { d:'02.11.25', bier: 27, soft: 10, wasser: 12 },
+  { d:'30.11.25', bier: 32, soft: 22, wasser:  0 },
+  { d:'11.01.26', bier: 24, soft: 18, wasser: 10 },
+  { d:'29.01.26', bier: 13, soft: 32, wasser:  4 },
+  { d:'15.03.26', bier: 24, soft: 10, wasser: 10 },
+  { d:'03.05.26', bier: 11, soft: 39, wasser: 10 },
+  { d:'14.06.26', bier: 24, soft: 32, wasser: 13 },
+  { d:'28.06.26', bier:  2, soft: 10, wasser: 20 },
+];
+
+/* ========================================================
+   HELPERS
+   ======================================================== */
+function parseDate(s) {
+  const [dd, mm, yy] = s.split('.');
+  return new Date(2000 + parseInt(yy), parseInt(mm) - 1, parseInt(dd));
+}
+
+function fiscalYear(date) {
+  const y = date.getFullYear(), m = date.getMonth() + 1;
+  return m >= 7 ? `${y}/${y+1}` : `${y-1}/${y}`;
+}
+
+function monthKey(date) {
+  return `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}`;
+}
+
+const DE_MONTH = ['Jan','Feb','Mär','Apr','Mai','Jun','Jul','Aug','Sep','Okt','Nov','Dez'];
+function formatMonth(key) {
+  const [y, m] = key.split('-');
+  return `${DE_MONTH[parseInt(m)-1]} '${y.slice(2)}`;
+}
+
+/* ========================================================
+   ENRICH DATA
+   ======================================================== */
+const data = RAW.map(r => ({
+  ...r,
+  date: parseDate(r.d),
+  summe: r.bier + r.soft + r.wasser,
+}));
+data.sort((a, b) => a.date - b.date);
+
+/* ========================================================
+   MONTHLY AGGREGATION
+   ======================================================== */
+const monthMap = new Map();
+data.forEach(r => {
+  const k = monthKey(r.date);
+  if (!monthMap.has(k)) monthMap.set(k, { bier:0, soft:0, wasser:0, events:0 });
+  const m = monthMap.get(k);
+  m.bier   += r.bier;
+  m.soft   += r.soft;
+  m.wasser += r.wasser;
+  m.events++;
+});
+const monthKeys   = [...monthMap.keys()].sort();
+const monthLabels = monthKeys.map(formatMonth);
+
+/* ========================================================
+   FISCAL YEAR AGGREGATION
+   ======================================================== */
+const fyMap = new Map();
+data.forEach(r => {
+  const fy = fiscalYear(r.date);
+  if (!fyMap.has(fy)) fyMap.set(fy, { bier:0, soft:0, wasser:0, events:0 });
+  const f = fyMap.get(fy);
+  f.bier   += r.bier;
+  f.soft   += r.soft;
+  f.wasser += r.wasser;
+  f.events++;
+});
+const fyKeys = [...fyMap.keys()].sort();
+
+/* ========================================================
+   KPI STRIP
+   ======================================================== */
+const totalBier   = data.reduce((s,r) => s + r.bier,   0);
+const totalSoft   = data.reduce((s,r) => s + r.soft,   0);
+const totalWasser = data.reduce((s,r) => s + r.wasser, 0);
+const totalSumme  = totalBier + totalSoft + totalWasser;
+const avgSumme    = (totalSumme / data.length).toFixed(1);
+
+const kpiGrid = document.getElementById('kpiGrid');
+[
+  { label:'Veranstaltungen', value: data.length,                     sub:'gesamt',         color:'#2e6da4' },
+  { label:'Gesamt',          value: totalSumme,                      sub:'alle Getränke',  color:'#374151' },
+  { label:'🍺 Bier',         value: totalBier,                       sub: pct(totalBier),  color:'#d97706' },
+  { label:'🥤 Softdrinks',   value: totalSoft,                       sub: pct(totalSoft),  color:'#10b981' },
+  { label:'💧 Wasser',       value: totalWasser,                     sub: pct(totalWasser),color:'#3b82f6' },
+  { label:'Ø je Abend',      value: avgSumme,                        sub:'Getränke',       color:'#8b5cf6' },
+].forEach(k => {
+  const el = document.createElement('div');
+  el.className = 'kpi';
+  el.style.setProperty('--c', k.color);
+  el.innerHTML = `<div class="label">${k.label}</div><div class="value">${k.value}</div><div class="sub">${k.sub}</div>`;
+  kpiGrid.appendChild(el);
+});
+
+function pct(v) { return (v / totalSumme * 100).toFixed(1) + ' %'; }
+
+/* ========================================================
+   COLORS
+   ======================================================== */
+const C_BIER   = { bg:'rgba(217,119, 6,.75)', brd:'#d97706' };
+const C_SOFT   = { bg:'rgba(16,185,129,.75)', brd:'#10b981' };
+const C_WASSER = { bg:'rgba(59,130,246,.75)', brd:'#3b82f6' };
+const C_SUMME  = { bg:'rgba(99, 102,241,.6)', brd:'#6366f1' };
+
+function stackedDatasets(getData) {
+  return [
+    { label:'Bier',      data: getData('bier'),   backgroundColor: C_BIER.bg,   borderColor: C_BIER.brd,   borderWidth:1, stack:'s' },
+    { label:'Softdrink', data: getData('soft'),   backgroundColor: C_SOFT.bg,   borderColor: C_SOFT.brd,   borderWidth:1, stack:'s' },
+    { label:'Wasser',    data: getData('wasser'), backgroundColor: C_WASSER.bg, borderColor: C_WASSER.brd, borderWidth:1, stack:'s' },
+  ];
+}
+
+const STACKED_OPTS = {
+  responsive: true, maintainAspectRatio: false,
+  plugins: { legend: { position:'top' }, tooltip: {
+    callbacks: {
+      afterBody: ctx => {
+        const total = ctx.reduce((s,c) => s + c.parsed.y, 0);
+        return [`Gesamt: ${total}`];
+      }
+    }
+  }},
+  scales: {
+    x: { stacked: true, grid:{ display:false } },
+    y: { stacked: true, beginAtZero: true, title:{ display:true, text:'Flaschen / Gläser' } }
+  }
+};
+
+/* ========================================================
+   CHART 1 – All events
+   ======================================================== */
+new Chart(document.getElementById('chartEvents'), {
+  type: 'bar',
+  data: {
+    labels: data.map(r => r.d),
+    datasets: stackedDatasets(k => data.map(r => r[k])),
+  },
+  options: {
+    ...STACKED_OPTS,
+    plugins: {
+      ...STACKED_OPTS.plugins,
+      title: { display: false },
+    }
+  }
+});
+
+/* ========================================================
+   CHART 2 – Monthly
+   ======================================================== */
+new Chart(document.getElementById('chartMonthly'), {
+  type: 'bar',
+  data: {
+    labels: monthLabels,
+    datasets: stackedDatasets(k => monthKeys.map(mk => monthMap.get(mk)[k])),
+  },
+  options: STACKED_OPTS,
+});
+
+/* ========================================================
+   CHART 3 – Fiscal year
+   ======================================================== */
+const fyLabels = fyKeys.map(k => `GJ ${k}`);
+new Chart(document.getElementById('chartFY'), {
+  type: 'bar',
+  data: {
+    labels: fyLabels,
+    datasets: stackedDatasets(cat => fyKeys.map(k => fyMap.get(k)[cat])),
+  },
+  options: {
+    ...STACKED_OPTS,
+    plugins: {
+      ...STACKED_OPTS.plugins,
+      tooltip: {
+        callbacks: {
+          afterBody: ctx => {
+            const key = fyKeys[ctx[0].dataIndex];
+            const ev  = fyMap.get(key).events;
+            const total = ctx.reduce((s,c) => s + c.parsed.y, 0);
+            return [`Gesamt: ${total}`, `Veranstaltungen: ${ev}`];
+          }
+        }
+      }
+    }
+  },
+});
+
+/* ========================================================
+   CHART 4 – Trend (total per event + regression + MA)
+   ======================================================== */
+function movingAvg(arr, w) {
+  return arr.map((_, i) => {
+    const slice = arr.slice(Math.max(0, i - w + 1), i + 1);
+    return slice.reduce((s,v) => s+v, 0) / slice.length;
+  });
+}
+
+function linRegression(arr) {
+  const n = arr.length;
+  const xs = arr.map((_, i) => i);
+  const sumX  = xs.reduce((s,x) => s+x, 0);
+  const sumY  = arr.reduce((s,y) => s+y, 0);
+  const sumXY = xs.reduce((s,x,i) => s + x*arr[i], 0);
+  const sumX2 = xs.reduce((s,x) => s + x*x, 0);
+  const slope = (n*sumXY - sumX*sumY) / (n*sumX2 - sumX*sumX);
+  const intercept = (sumY - slope*sumX) / n;
+  return xs.map(x => Math.round((slope*x + intercept) * 10) / 10);
+}
+
+const totals = data.map(r => r.summe);
+const ma5    = movingAvg(totals, 5);
+const regLine = linRegression(totals);
+
+new Chart(document.getElementById('chartTrend'), {
+  type: 'line',
+  data: {
+    labels: data.map(r => r.d),
+    datasets: [
+      {
+        label: 'Gesamtverbrauch',
+        data: totals,
+        borderColor: '#6366f1', backgroundColor: 'rgba(99,102,241,.15)',
+        pointRadius: 5, tension: 0.25, fill: true, order: 3,
+      },
+      {
+        label: 'Gleitender Ø (5)',
+        data: ma5,
+        borderColor: '#f59e0b', borderWidth: 2.5, borderDash: [],
+        pointRadius: 0, tension: 0.35, fill: false, order: 2,
+      },
+      {
+        label: 'Trendlinie (linear)',
+        data: regLine,
+        borderColor: '#ef4444', borderWidth: 2, borderDash: [6, 4],
+        pointRadius: 0, tension: 0, fill: false, order: 1,
+      },
+    ],
+  },
+  options: {
+    responsive: true, maintainAspectRatio: false,
+    plugins: { legend: { position:'top' } },
+    scales: {
+      x: { grid:{ display:false } },
+      y: { beginAtZero: false, title:{ display:true, text:'Gesamtverbrauch' } }
+    }
+  }
+});
+
+/* ========================================================
+   CHART 5 – Category share over time
+   ======================================================== */
+new Chart(document.getElementById('chartShare'), {
+  type: 'line',
+  data: {
+    labels: data.map(r => r.d),
+    datasets: [
+      { label:'Bier %',      data: data.map(r => r.summe ? +(r.bier/r.summe*100).toFixed(1) : 0),
+        borderColor:'#d97706', backgroundColor:'rgba(217,119,6,.12)', fill:true, tension:.3, pointRadius:4 },
+      { label:'Softdrink %', data: data.map(r => r.summe ? +(r.soft/r.summe*100).toFixed(1) : 0),
+        borderColor:'#10b981', backgroundColor:'rgba(16,185,129,.12)', fill:true, tension:.3, pointRadius:4 },
+      { label:'Wasser %',    data: data.map(r => r.summe ? +(r.wasser/r.summe*100).toFixed(1) : 0),
+        borderColor:'#3b82f6', backgroundColor:'rgba(59,130,246,.12)', fill:true, tension:.3, pointRadius:4 },
+    ],
+  },
+  options: {
+    responsive: true, maintainAspectRatio: false,
+    plugins: { legend: { position:'top' } },
+    scales: {
+      x: { grid:{ display:false } },
+      y: { beginAtZero: true, max:100, title:{ display:true, text:'Anteil (%)' } }
+    }
+  }
+});
+
+/* ========================================================
+   TREND BADGES
+   ======================================================== */
+function slope(arr) {
+  const n = arr.length;
+  const xs = arr.map((_,i)=>i);
+  const sumX  = xs.reduce((s,x)=>s+x,0);
+  const sumY  = arr.reduce((s,y)=>s+y,0);
+  const sumXY = xs.reduce((s,x,i)=>s+x*arr[i],0);
+  const sumX2 = xs.reduce((s,x)=>s+x*x,0);
+  return (n*sumXY - sumX*sumY) / (n*sumX2 - sumX*sumX);
+}
+
+const bierPct   = data.map(r => r.summe ? r.bier/r.summe*100 : 0);
+const softPct   = data.map(r => r.summe ? r.soft/r.summe*100 : 0);
+const wasserPct = data.map(r => r.summe ? r.wasser/r.summe*100 : 0);
+
+const sTotal  = slope(totals);
+const sBier   = slope(bierPct);
+const sSoft   = slope(softPct);
+const sWasser = slope(wasserPct);
+
+function arrow(s) {
+  if (Math.abs(s) < 0.05) return { cls:'flat', sym:'→' };
+  return s > 0 ? { cls:'up', sym:'↑' } : { cls:'down', sym:'↓' };
+}
+
+const badges = [
+  { name:'Gesamtverbrauch',    s: sTotal,  unit:'/Veranstaltung' },
+  { name:'Bier-Anteil',        s: sBier,   unit:'% pro Schritt' },
+  { name:'Softdrink-Anteil',   s: sSoft,   unit:'% pro Schritt' },
+  { name:'Wasser-Anteil',      s: sWasser, unit:'% pro Schritt' },
+];
+
+const tl = document.getElementById('trendBadges');
+badges.forEach(b => {
+  const { cls, sym } = arrow(b.s);
+  const el = document.createElement('div');
+  el.className = 'trend-item';
+  el.innerHTML = `
+    <div class="ti-label">${b.name}</div>
+    <div class="ti-val">
+      <span class="${cls}">${sym} ${Math.abs(b.s).toFixed(2)} ${b.unit}</span>
+    </div>`;
+  tl.appendChild(el);
+});
+
+/* ========================================================
+   DATA TABLE
+   ======================================================== */
+function buildTable() {
+  let html = `<table>
+    <thead><tr>
+      <th>Datum</th><th>GJ</th>
+      <th>🍺 Bier</th><th>🥤 Soft</th><th>💧 Wasser</th>
+      <th>Summe</th><th>Bier %</th><th>Soft %</th><th>Wasser %</th>
+    </tr></thead><tbody>`;
+  data.forEach(r => {
+    const fy = fiscalYear(r.date);
+    const bp = r.summe ? (r.bier/r.summe*100).toFixed(0) : 0;
+    const sp = r.summe ? (r.soft/r.summe*100).toFixed(0) : 0;
+    const wp = r.summe ? (r.wasser/r.summe*100).toFixed(0) : 0;
+    html += `<tr>
+      <td>${r.d}</td><td class="fy">${fy}</td>
+      <td>${r.bier || '–'}</td><td>${r.soft || '–'}</td><td>${r.wasser || '–'}</td>
+      <td><strong>${r.summe}</strong></td>
+      <td>${bp} %</td><td>${sp} %</td><td>${wp} %</td>
+    </tr>`;
+  });
+  // Totals row
+  html += `<tr style="background:#1a3a5c;color:#fff;font-weight:700">
+    <td colspan="2">Gesamt</td>
+    <td>${totalBier}</td><td>${totalSoft}</td><td>${totalWasser}</td>
+    <td>${totalSumme}</td>
+    <td>${pct(totalBier)}</td><td>${pct(totalSoft)}</td><td>${pct(totalWasser)}</td>
+  </tr>`;
+  html += `</tbody></table>`;
+  document.getElementById('tableWrap').innerHTML = html;
+}
+buildTable();
+</script>
+</body>
+</html>
